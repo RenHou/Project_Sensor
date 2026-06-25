@@ -1,0 +1,898 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Smart Indoor Monitor</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap"
+    rel="stylesheet">
+  <style>
+    /* ============ Tokens ============
+     Palette: paper #F1F3EF, panel #FFFFFF, line #DEE3DA,
+              ink #20271F, muted #6F7A6C,
+              good #2F6F5E, warn #B8842A, bad #AE3B2C
+     Display: Space Grotesk / Body: Inter / Data: Space Grotesk (mono-ish numerals)
+     Signature: instrument "tick rail" — a row of small calibration ticks under
+     every readout, with a single highlighted tick marking current position
+     relative to its threshold. Panels read like gauge faces, not cards.
+  */
+    :root {
+      --paper: #f1f3ef;
+      --panel: #ffffff;
+      --line: #dee3da;
+      --line-strong: #c7cfc2;
+      --ink: #20271f;
+      --muted: #6f7a6c;
+      --good: #2f6f5e;
+      --good-soft: rgba(47, 111, 94, 0.10);
+      --warn: #b8842a;
+      --warn-soft: rgba(184, 132, 42, 0.12);
+      --bad: #ae3b2c;
+      --bad-soft: rgba(174, 59, 44, 0.10);
+      --display: "Space Grotesk", "Inter", sans-serif;
+      --body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: var(--paper);
+      background-image:
+        radial-gradient(circle at 1px 1px, rgba(32, 39, 31, 0.06) 1px, transparent 0);
+      background-size: 22px 22px;
+      color: var(--ink);
+      font-family: var(--body);
+      padding: 28px 32px 60px;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      margin-bottom: 22px;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--line-strong);
+    }
+
+    header h1 {
+      font-family: var(--display);
+      font-size: 22px;
+      font-weight: 600;
+      margin: 0;
+      letter-spacing: -0.01em;
+    }
+
+    header h1 span {
+      color: var(--muted);
+      font-weight: 500;
+      font-size: 13px;
+      margin-left: 10px;
+      letter-spacing: 0.04em;
+      vertical-align: middle;
+      border: 1px solid var(--line-strong);
+      border-radius: 100px;
+      padding: 3px 10px;
+    }
+
+    .status-pill {
+      font-family: var(--display);
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 100px;
+      border: 1px solid var(--line-strong);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+
+    .dot.online {
+      background: var(--good);
+      box-shadow: 0 0 0 3px var(--good-soft);
+    }
+
+    .dot.offline {
+      background: var(--bad);
+    }
+
+    /* ---- Top alert banner ---- */
+    .alert-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 14px 18px;
+      border-radius: 8px;
+      margin-bottom: 18px;
+      border: 1px solid var(--bad);
+      border-left-width: 4px;
+      background: var(--bad-soft);
+    }
+
+    .alert-banner.show {
+      display: flex;
+    }
+
+    .alert-banner.warn-level {
+      border-color: var(--warn);
+      background: var(--warn-soft);
+    }
+
+    .alert-banner .alert-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .alert-banner .alert-icon {
+      font-size: 20px;
+      line-height: 1;
+    }
+
+    .alert-banner .alert-text .title {
+      font-weight: 600;
+      font-size: 14px;
+      color: var(--ink);
+      font-family: var(--display);
+    }
+
+    .alert-banner .alert-text .sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+      font-family: var(--display);
+    }
+
+    .alert-banner.danger-level .alert-icon,
+    .alert-banner.danger-level .alert-text .title {
+      color: var(--bad);
+    }
+
+    .alert-banner.warn-level .alert-icon,
+    .alert-banner.warn-level .alert-text .title {
+      color: var(--warn);
+    }
+
+    /* ---- Fan control ---- */
+    .fan-btn {
+      font-family: var(--body);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 9px 16px;
+      border-radius: 6px;
+      border: 1px solid var(--line-strong);
+      background: var(--panel);
+      color: var(--ink);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
+    }
+
+    .fan-btn.on {
+      background: var(--good);
+      border-color: var(--good);
+      color: #fff;
+    }
+
+    .fan-btn:hover {
+      border-color: var(--good);
+    }
+
+    .fan-btn:focus-visible,
+    .toggle-btn:focus-visible,
+    button:focus-visible,
+    input:focus-visible {
+      outline: 2px solid var(--good);
+      outline-offset: 2px;
+    }
+
+    .fan-status-text {
+      font-family: var(--display);
+      font-size: 12px;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+    }
+
+    .fan-status-text.on {
+      color: var(--good);
+      font-weight: 600;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 16px 18px 14px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .card::before {
+      /* gauge-face corner notch, instrument styling cue */
+      content: "";
+      position: absolute;
+      top: 0;
+      right: 0;
+      width: 26px;
+      height: 26px;
+      border-left: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      border-radius: 0 0 0 10px;
+    }
+
+    .card .label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--muted);
+      margin-bottom: 10px;
+      font-weight: 600;
+    }
+
+    .card .value {
+      font-family: var(--display);
+      font-size: 30px;
+      font-weight: 600;
+      line-height: 1;
+    }
+
+    .card .unit {
+      font-size: 13px;
+      color: var(--muted);
+      margin-left: 4px;
+      font-weight: 500;
+    }
+
+    /* tick rail: signature instrument-panel device under each readout */
+    .tick-rail {
+      display: flex;
+      gap: 3px;
+      margin-top: 12px;
+    }
+
+    .tick-rail span {
+      flex: 1;
+      height: 4px;
+      border-radius: 1px;
+      background: var(--line);
+    }
+
+    .tick-rail.t-good span:nth-child(-n+4) {
+      background: var(--good);
+    }
+
+    .tick-rail.t-warn span:nth-child(-n+6) {
+      background: var(--warn);
+    }
+
+    .tick-rail.t-bad span:nth-child(-n+9) {
+      background: var(--bad);
+    }
+
+    .badge {
+      display: inline-block;
+      font-size: 12px;
+      font-family: var(--display);
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 6px;
+      margin-top: 4px;
+      letter-spacing: 0.02em;
+    }
+
+    .badge.normal {
+      background: var(--good-soft);
+      color: var(--good);
+    }
+
+    .badge.warn {
+      background: var(--warn-soft);
+      color: var(--warn);
+    }
+
+    .badge.danger {
+      background: var(--bad-soft);
+      color: var(--bad);
+    }
+
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 18px 20px;
+      margin-bottom: 20px;
+    }
+
+    .panel h2 {
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 0 0 16px 0;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .panel h2::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: var(--line);
+    }
+
+    .insights-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px;
+    }
+
+    .insight-item {
+      border-left: 2px solid var(--good);
+      padding-left: 14px;
+    }
+
+    .insight-item .num {
+      font-family: var(--display);
+      font-size: 21px;
+      font-weight: 600;
+    }
+
+    .insight-item .desc {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    th,
+    td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    th {
+      color: var(--muted);
+      font-weight: 700;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    td {
+      font-family: var(--display);
+    }
+
+    tbody tr:hover {
+      background: var(--paper);
+    }
+
+    .controls {
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    .controls label.last-updated {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 11px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .controls input {
+      font-family: var(--display);
+      background: var(--paper);
+      color: var(--ink);
+      border: 1px solid var(--line-strong);
+      border-radius: 6px;
+      padding: 7px 8px;
+      font-size: 13px;
+    }
+
+    .toggle-btn {
+      font-family: var(--body);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 9px 18px;
+      border-radius: 6px;
+      border: 1px solid var(--ink);
+      background: var(--ink);
+      color: #fff;
+      cursor: pointer;
+      align-self: flex-end;
+    }
+
+    .toggle-btn:hover {
+      background: #34402e;
+    }
+
+    .toggle-btn.active {
+      background: var(--good);
+      border-color: var(--good);
+    }
+
+    .last-updated {
+      font-size: 12px;
+      color: var(--muted);
+      font-family: var(--display);
+    }
+
+    canvas {
+      max-height: 280px;
+    }
+
+    @media (max-width: 600px) {
+      body {
+        padding: 16px;
+      }
+
+      .card .value {
+        font-size: 22px;
+      }
+
+      .controls {
+        align-items: stretch;
+      }
+
+      .toggle-btn {
+        align-self: stretch;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        transition: none !important;
+        animation: none !important;
+      }
+    }
+  </style>
+</head>
+
+<body>
+
+  <header>
+    <h1>
+      Smart Indoor Monitor
+      <select id="deviceSelect">
+        <option>Loading...</option>
+      </select>
+    </h1>
+  </header>
+
+  <div class="alert-banner" id="alertBanner">
+    <div class="alert-left">
+      <div class="alert-icon" id="alertIcon">⚠️</div>
+      <div class="alert-text">
+        <div class="title" id="alertTitle">Condition detected</div>
+        <div class="sub" id="alertSub">--</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="label">Temperature</div>
+      <div class="value" id="tempVal">--<span class="unit">&deg;C</span></div>
+      
+    </div>
+    <div class="card">
+      <div class="label">Humidity</div>
+      <div class="value" id="humidityVal">--<span class="unit">%</span></div>
+    </div>
+    <div class="card">
+      <div class="label">Air Quality (Gas, raw)</div>
+      <div class="value" id="gasVal">--<span class="unit">/4095</span></div>
+    </div>
+    <div class="card">
+      <div class="label">Light (raw, higher = darker)</div>
+      <div class="value" id="lightVal">--<span class="unit">/4095</span></div>
+    </div>
+    <div class="card">
+      <div class="label">Status</div>
+      <div id="statusBadge" class="badge normal">--</div>
+    </div>
+    <div class="card">
+      <div class="label">Local Alert</div>
+      <div id="alertEnabledBadge" class="badge normal">--</div>
+    </div>
+    <div class="card">
+      <div class="label">Ventilation Fan</div>
+      <div class="value" style="font-size:16px; display:flex; align-items:center; gap:10px;">
+        <button class="fan-btn" id="fanToggleBtn">Turn Fan ON</button>
+        <span class="fan-status-text" id="fanStatusText">OFF</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Trend (Recent Readings)</h2>
+    <canvas id="trendChart"></canvas>
+  </div>
+
+  <div class="panel">
+    <h2>Insights &amp; Analysis</h2>
+    <div class="insights-grid" id="insightsGrid">
+      <div class="insight-item">
+        <div class="num">--</div>
+        <div class="desc">Loading...</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Settings &amp; Control</h2>
+    <div class="controls">
+      <label class="last-updated">Temp threshold (&deg;C)
+        <input type="number" id="tempThresholdInput">
+      </label>
+      <label class="last-updated">Gas threshold (raw, 0&ndash;4095)
+        <input type="number" id="gasThresholdInput">
+      </label>
+      <label class="last-updated">Humidity threshold (%)
+        <input type="number" id="humidityThresholdInput">
+      </label>
+      <label class="last-updated">Light threshold (raw, higher=darker)
+        <input type="number" id="lightThresholdInput">
+      </label>
+      <label class="last-updated">Update interval (ms)
+        <input type="number" id="intervalInput" step="500">
+      </label>
+      <button class="toggle-btn" id="saveSettingsBtn">Save thresholds</button>
+      <span class="last-updated" id="saveStatus"></span>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Recent History</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Temp</th>
+          <th>Humidity</th>
+          <th>Gas (raw)</th>
+          <th>Light (raw)</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody id="historyBody">
+        <tr>
+          <td colspan="6">Loading...</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <script>
+    const API_BASE = 'api'; // adjust if your PHP API lives elsewhere, e.g. 'http://localhost/smartmonitor/api'
+    let DEVICE_ID = '';
+    document.getElementById('deviceSelect').addEventListener('change', e => {
+
+      DEVICE_ID = e.target.value;
+
+      refreshAll();
+      loadSettingsIntoForm();
+
+    });
+    let trendChart;
+
+    function statusClass(status) {
+      if (!status) return 'normal';
+      if (status.includes('Dangerous')) return 'danger';
+      if (status.includes('Hot and Dry') || status.includes('Warm')) return 'warn';
+      return 'normal';
+    }
+
+    async function fetchLatest() {
+      try {
+        const res = await fetch(`${API_BASE}/latest.php?device_id=${DEVICE_ID}`);
+        const data = await res.json();
+        if (data.error) return;
+        document.getElementById('tempVal').innerHTML = `${Number(data.temperature).toFixed(1)}<span class="unit">&deg;C</span>`;
+        document.getElementById('humidityVal').innerHTML = `${Number(data.humidity).toFixed(0)}<span class="unit">%</span>`;
+        document.getElementById('gasVal').innerHTML = `${data.gas}<span class="unit">/4095</span>`;
+        document.getElementById('lightVal').innerHTML = `${data.light}<span class="unit">/4095</span>`;
+        const badge = document.getElementById('statusBadge');
+        badge.textContent = data.status;
+        badge.className = 'badge ' + statusClass(data.status);
+
+        // --- new: alert_enabled badge ---
+        const alertBadge = document.getElementById('alertEnabledBadge');
+        const alertOn = data.alert_enabled === 1 || data.alert_enabled === '1' || data.alert_enabled === true;
+        alertBadge.textContent = alertOn ? 'Enabled' : 'Disabled';
+        alertBadge.className = 'badge ' + (alertOn ? 'normal' : 'warn');
+
+        updateAlertBanner(data.status, data.temperature, data.gas);
+        updateTickRails(data.status);
+      } catch (e) {
+        console.error('latest fetch failed', e);
+      }
+    }
+
+    function updateTickRails(status) {
+      const level = statusClass(status); // 'normal' | 'warn' | 'danger'
+      const cls = level === 'danger' ? 't-bad' : level === 'warn' ? 't-warn' : 't-good';
+      document.querySelectorAll('.tick-rail').forEach(rail => {
+        rail.classList.remove('t-good', 't-warn', 't-bad');
+        rail.classList.add(cls);
+      });
+    }
+
+    function updateAlertBanner(status, temp, gas) {
+      const banner = document.getElementById('alertBanner');
+      const icon = document.getElementById('alertIcon');
+      const title = document.getElementById('alertTitle');
+      const sub = document.getElementById('alertSub');
+
+      const level = statusClass(status); // 'normal' | 'warn' | 'danger'
+
+      if (level === 'normal' || !status) {
+        banner.classList.remove('show', 'danger-level', 'warn-level');
+        return;
+      }
+
+      banner.classList.add('show');
+      banner.classList.remove('danger-level', 'warn-level');
+      banner.classList.add(level === 'danger' ? 'danger-level' : 'warn-level');
+
+      icon.textContent = level === 'danger' ? '🚨' : '⚠️';
+      title.textContent = level === 'danger'
+        ? 'Dangerous condition detected'
+        : 'Condition needs attention';
+      sub.textContent = `${status} — Temp ${Number(temp).toFixed(1)}°C, Gas ${gas}/4095`;
+    }
+
+    async function fetchHistory() {
+      try {
+        const res = await fetch(`${API_BASE}/history.php?device_id=${DEVICE_ID}&limit=30`);
+        const rows = await res.json();
+
+        // Table
+        const body = document.getElementById('historyBody');
+        body.innerHTML = rows.slice().reverse().map(r => `
+      <tr>
+        <td>${r.created_at}</td>
+        <td>${Number(r.temperature).toFixed(1)}</td>
+        <td>${Number(r.humidity).toFixed(0)}</td>
+        <td>${r.gas}</td>
+        <td>${r.light}</td>
+        <td>${r.status}</td>
+      </tr>
+    `).join('') || '<tr><td colspan="6">No data yet</td></tr>';
+
+        // Chart
+        const labels = rows.map(r => r.created_at.split(' ')[1] || r.created_at);
+        const temps = rows.map(r => r.temperature);
+        const gases = rows.map(r => r.gas);
+
+        if (!trendChart) {
+          const ctx = document.getElementById('trendChart').getContext('2d');
+          trendChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+              labels,
+              datasets: [
+                { label: 'Temperature (C)', data: temps, borderColor: '#2f6f5e', backgroundColor: 'rgba(47,111,94,0.08)', fill: true, tension: 0.3, yAxisID: 'y' },
+                { label: 'Gas (raw, 0-4095)', data: gases, borderColor: '#b8842a', tension: 0.3, yAxisID: 'y1' }
+              ]
+            },
+            options: {
+              responsive: true,
+              interaction: { mode: 'index', intersect: false },
+              scales: {
+                y: { type: 'linear', position: 'left', grid: { color: '#dee3da' }, ticks: { color: '#6f7a6c' } },
+                y1: { type: 'linear', position: 'right', grid: { display: false }, ticks: { color: '#6f7a6c' } },
+                x: { grid: { color: '#dee3da' }, ticks: { color: '#6f7a6c' } }
+              },
+              plugins: { legend: { labels: { color: '#20271f' } } }
+            }
+          });
+        } else {
+          trendChart.data.labels = labels;
+          trendChart.data.datasets[0].data = temps;
+          trendChart.data.datasets[1].data = gases;
+          trendChart.update();
+        }
+      } catch (e) {
+        console.error('history fetch failed', e);
+      }
+    }
+
+    async function fetchAnalysis() {
+      try {
+        const res = await fetch(`${API_BASE}/analysis.php?device_id=${DEVICE_ID}`);
+        const data = await res.json();
+
+        const grid = document.getElementById('insightsGrid');
+        grid.innerHTML = `
+      <div class="insight-item">
+        <div class="num">${data.avg_room_temp != null ? data.avg_room_temp + '&deg;C' : '--'}</div>
+        <div class="desc">Average room temperature (24h)</div>
+      </div>
+      <div class="insight-item">
+        <div class="num">${data.poor_air_quality_events ?? 0}</div>
+        <div class="desc">Poor air quality events (24h)</div>
+      </div>
+      <div class="insight-item">
+        <div class="num">${data.light_usage_pattern ?? '--'}</div>
+        <div class="desc">Light usage pattern (24h)</div>
+      </div>
+      <div class="insight-item">
+        <div class="num">${data.recommendation ?? '--'}</div>
+        <div class="desc">Recommendation</div>
+      </div>
+    `;
+      } catch (e) {
+        console.error('analysis fetch failed', e);
+      }
+    }
+
+    async function loadSettingsIntoForm() {
+      try {
+        const res = await fetch(`${API_BASE}/settings.php?device_id=${DEVICE_ID}`);
+        const data = await res.json();
+        if (data.error) return;
+        document.getElementById('tempThresholdInput').value = data.temp_threshold;
+        document.getElementById('gasThresholdInput').value = data.gas_threshold;
+        document.getElementById('humidityThresholdInput').value = data.humidity_threshold;
+        document.getElementById('lightThresholdInput').value = data.light_threshold;
+        document.getElementById('intervalInput').value = data.upload_interval;
+        setFanUI(data.fan_status === 'ON' || data.fan_status === 1);
+      } catch (e) {
+        console.error('settings fetch failed', e);
+      }
+    }
+
+    function setFanUI(isOn) {
+      const btn = document.getElementById('fanToggleBtn');
+      const text = document.getElementById('fanStatusText');
+      btn.textContent = isOn ? 'Turn Fan OFF' : 'Turn Fan ON';
+      btn.classList.toggle('on', isOn);
+      text.textContent = isOn ? 'ON' : 'OFF';
+      text.classList.toggle('on', isOn);
+      btn.dataset.state = isOn ? '1' : '0';
+    }
+
+    async function fetchFanStatus() {
+      try {
+        const res = await fetch(`${API_BASE}/settings.php?device_id=${DEVICE_ID}`);
+        const data = await res.json();
+        if (data.error) return;
+        setFanUI(data.fan_status === 'ON' || data.fan_status === 1);
+      } catch (e) {
+        console.error('fan status fetch failed', e);
+      }
+    }
+
+    document.getElementById('fanToggleBtn').addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget;
+      const turningOn = btn.dataset.state !== '1';
+      btn.disabled = true;
+      try {
+        const res = await fetch(`${API_BASE}/settings.php`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            device_id: DEVICE_ID,
+            fan_status: turningOn ? 'ON' : 'OFF'
+          })
+        });
+        const data = await res.json();
+        if (data.success) {
+          setFanUI(turningOn);
+        }
+      } catch (e) {
+        console.error('fan toggle failed', e);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById('saveSettingsBtn').addEventListener('click', async () => {
+      const tempThreshold = document.getElementById('tempThresholdInput').value;
+      const gasThreshold = document.getElementById('gasThresholdInput').value;
+      const humidityThreshold = document.getElementById('humidityThresholdInput').value;
+      const lightThreshold = document.getElementById('lightThresholdInput').value;
+      const uploadInterval = document.getElementById('intervalInput').value;
+      const statusEl = document.getElementById('saveStatus');
+
+      try {
+        const res = await fetch(`${API_BASE}/settings.php`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            device_id: DEVICE_ID,
+            temp_threshold: parseFloat(tempThreshold),
+            gas_threshold: parseInt(gasThreshold),
+            humidity_threshold: parseFloat(humidityThreshold),
+            light_threshold: parseInt(lightThreshold),
+            upload_interval: parseInt(uploadInterval)
+          })
+        });
+        const data = await res.json();
+        statusEl.textContent = data.success ? 'Saved' : 'Error saving';
+        setTimeout(() => statusEl.textContent = '', 2000);
+      } catch (e) {
+        statusEl.textContent = 'Error saving';
+      }
+    });
+
+    async function loadDevices() {
+      try {
+        const res = await fetch(`${API_BASE}/devices.php`);
+        const devices = await res.json();
+
+        const select = document.getElementById('deviceSelect');
+
+        select.innerHTML = devices.map(d => `
+      <option value="${d.device_id}">
+        ${d.device_id} ${d.online ? '🟢' : '🔴'}
+      </option>
+    `).join('');
+
+        if (devices.length > 0) {
+          DEVICE_ID = devices[0].device_id;
+
+          select.value = DEVICE_ID;
+
+          refreshAll();
+          loadSettingsIntoForm();
+        }
+
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    function refreshAll() {
+      fetchLatest();
+      fetchHistory();
+      fetchAnalysis();
+      fetchFanStatus();
+    }
+
+    refreshAll();
+    loadSettingsIntoForm();
+    loadDevices();
+    setInterval(refreshAll, 5000); // poll every 5 seconds
+  </script>
+
+</body>
+
+</html>
