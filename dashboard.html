@@ -320,6 +320,22 @@
       color: var(--bad);
     }
 
+    /* zone label + range hint, sits right under each big value */
+    .zone-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+      flex-wrap: wrap;
+    }
+
+    .zone-range {
+      font-size: 11px;
+      color: var(--muted);
+      font-family: var(--display);
+      letter-spacing: 0.02em;
+    }
+
     .panel {
       background: var(--panel);
       border: 1px solid var(--line);
@@ -510,28 +526,45 @@
     <div class="card">
       <div class="label">Temperature</div>
       <div class="value" id="tempVal">--<span class="unit">&deg;C</span></div>
-      
     </div>
+
     <div class="card">
       <div class="label">Humidity</div>
       <div class="value" id="humidityVal">--<span class="unit">%</span></div>
+      <div class="zone-row">
+        <span id="humidityZone" class="badge normal">--</span>
+        <span class="zone-range">0&ndash;30 Dry &middot; 31&ndash;60 Comfortable &middot; 61&ndash;100 Humid</span>
+      </div>
     </div>
+
     <div class="card">
       <div class="label">Air Quality (Gas, raw)</div>
       <div class="value" id="gasVal">--<span class="unit">/4095</span></div>
+      <div class="zone-row">
+        <span id="gasZone" class="badge normal">--</span>
+        <span class="zone-range">0&ndash;300 Good &middot; 301&ndash;700 Moderate &middot; 701&ndash;4095 Poor/Dangerous</span>
+      </div>
     </div>
+
     <div class="card">
       <div class="label">Light (raw, higher = darker)</div>
       <div class="value" id="lightVal">--<span class="unit">/4095</span></div>
+      <div class="zone-row">
+        <span id="lightZone" class="badge normal">--</span>
+        <span class="zone-range">0&ndash;1000 Bright &middot; 1001&ndash;2800 Dim &middot; 2801&ndash;4095 Dark</span>
+      </div>
     </div>
+
     <div class="card">
       <div class="label">Status</div>
       <div id="statusBadge" class="badge normal">--</div>
     </div>
+
     <div class="card">
       <div class="label">Local Alert</div>
       <div id="alertEnabledBadge" class="badge normal">--</div>
     </div>
+
     <div class="card">
       <div class="label">Ventilation Fan</div>
       <div class="value" style="font-size:16px; display:flex; align-items:center; gap:10px;">
@@ -620,39 +653,68 @@
       return 'normal';
     }
 
+    // ---- Sensor zone helpers ----
+    // Bands are anchored on the project's own thresholds (gasThreshold=300,
+    // lightThreshold=1000, the analysis.php dark cutoff=2800, humidityThreshold=60)
+    // so the dashboard's visual scale always agrees with the backend's alert logic.
+    function gasZone(value) {
+      if (value == null || isNaN(value)) return { label: '--', cls: 'normal' };
+      if (value <= 300) return { label: 'Good', cls: 'normal' };
+      if (value <= 700) return { label: 'Moderate', cls: 'warn' };
+      return { label: 'Poor / Dangerous', cls: 'danger' };
+    }
+
+    function lightZone(value) {
+      if (value == null || isNaN(value)) return { label: '--', cls: 'normal' };
+      if (value <= 1000) return { label: 'Bright', cls: 'normal' };
+      if (value <= 2800) return { label: 'Dim', cls: 'warn' };
+      return { label: 'Dark', cls: 'danger' };
+    }
+
+    function humidityZone(value) {
+      if (value == null || isNaN(value)) return { label: '--', cls: 'normal' };
+      if (value <= 30) return { label: 'Dry', cls: 'warn' };
+      if (value <= 60) return { label: 'Comfortable', cls: 'normal' };
+      return { label: 'Humid', cls: 'warn' };
+    }
+
+    function applyZone(elId, zone) {
+      const el = document.getElementById(elId);
+      if (!el) return;
+      el.textContent = zone.label;
+      el.className = 'badge ' + zone.cls;
+    }
+
     async function fetchLatest() {
       try {
         const res = await fetch(`${API_BASE}/latest.php?device_id=${DEVICE_ID}`);
         const data = await res.json();
         if (data.error) return;
+
         document.getElementById('tempVal').innerHTML = `${Number(data.temperature).toFixed(1)}<span class="unit">&deg;C</span>`;
         document.getElementById('humidityVal').innerHTML = `${Number(data.humidity).toFixed(0)}<span class="unit">%</span>`;
         document.getElementById('gasVal').innerHTML = `${data.gas}<span class="unit">/4095</span>`;
         document.getElementById('lightVal').innerHTML = `${data.light}<span class="unit">/4095</span>`;
+
         const badge = document.getElementById('statusBadge');
         badge.textContent = data.status;
         badge.className = 'badge ' + statusClass(data.status);
 
-        // --- new: alert_enabled badge ---
+        // --- alert_enabled badge ---
         const alertBadge = document.getElementById('alertEnabledBadge');
         const alertOn = data.alert_enabled === 1 || data.alert_enabled === '1' || data.alert_enabled === true;
         alertBadge.textContent = alertOn ? 'Enabled' : 'Disabled';
         alertBadge.className = 'badge ' + (alertOn ? 'normal' : 'warn');
 
+        // --- per-sensor zone scales ---
+        applyZone('gasZone', gasZone(Number(data.gas)));
+        applyZone('lightZone', lightZone(Number(data.light)));
+        applyZone('humidityZone', humidityZone(Number(data.humidity)));
+
         updateAlertBanner(data.status, data.temperature, data.gas);
-        updateTickRails(data.status);
       } catch (e) {
         console.error('latest fetch failed', e);
       }
-    }
-
-    function updateTickRails(status) {
-      const level = statusClass(status); // 'normal' | 'warn' | 'danger'
-      const cls = level === 'danger' ? 't-bad' : level === 'warn' ? 't-warn' : 't-good';
-      document.querySelectorAll('.tick-rail').forEach(rail => {
-        rail.classList.remove('t-good', 't-warn', 't-bad');
-        rail.classList.add(cls);
-      });
     }
 
     function updateAlertBanner(status, temp, gas) {
